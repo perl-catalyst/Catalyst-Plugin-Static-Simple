@@ -197,18 +197,31 @@ sub _serve_static {
     my $config = $c->config->{'Plugin::Static::Simple'};
 
     my $full_path = shift || $c->_static_file;
+    my $requested_cache_control = shift;
     my $type      = $c->_ext_to_type( $full_path );
     my $stat      = stat $full_path;
 
     $c->res->headers->content_type( $type );
     $c->res->headers->content_length( $stat->size );
     $c->res->headers->last_modified( $stat->mtime );
-    # Tell Firefox & friends its OK to cache, even over SSL:
-    $c->res->headers->header('Cache-control' => 'public');
-    # Optionally, set a fixed expiry time:
-    if ($config->{expires}) {
-        $c->res->headers->expires(time() + $config->{expires});
+
+    my $cache_control = $c->res->headers->header('Cache-Control')
+        || $requested_cache_control
+        || $config->{cache_control}
+        || 'public';
+
+    if ( defined $config->{expires} ) {
+
+        if ( $config->{expires} <= 0 ) {
+            $cache_control = 'no-store';
+            $c->res->headers->expires(0);
+        }
+        else {
+            $c->res->headers->expires(time() + $config->{expires});
+        }
     }
+
+    $c->res->headers->header('Cache-Control' => $cache_control);
 
     my $fh = IO::File->new( $full_path, 'r' );
     if ( defined $fh ) {
@@ -224,7 +237,7 @@ sub _serve_static {
 }
 
 sub serve_static_file {
-    my ( $c, $full_path ) = @_;
+    my ( $c, $full_path, $cache_control ) = @_;
 
     my $config = $c->config->{'Plugin::Static::Simple'};
 
@@ -240,7 +253,7 @@ sub serve_static_file {
         return;
     }
 
-    $c->_serve_static( $full_path );
+    $c->_serve_static( $full_path, $cache_control );
 }
 
 # looks up the correct MIME type for the current file extension
@@ -479,6 +492,17 @@ module, you may enter your own extension to MIME type mapping.
         },
     );
 
+=head2 Controlling caching with the Cache-Control header
+
+By default, the Cache-Control header will be set to "public".
+That can be changed:
+
+    MyApp->config(
+        'Plugin::Static::Simple' => {
+            cache_control => 'private',
+        },
+    );
+
 =head2 Controlling caching with Expires header
 
 The files served by Static::Simple will have a Last-Modified header set,
@@ -556,7 +580,7 @@ L<Catalyst::Engine::Apache2::MP20>.
 
 =head1 PUBLIC METHODS
 
-=head2 serve_static_file $file_path
+=head2 serve_static_file $file_path $cache_control
 
 Will serve the file located in $file_path statically. This is useful when
 you need to  autogenerate them if they don't exist, or they are stored in a model.
@@ -568,6 +592,11 @@ you need to  autogenerate them if they don't exist, or they are stored in a mode
         my $file_path = $c->user->picture_thumbnail_path;
         $c->serve_static_file($file_path);
     }
+
+The $cache_control option will default to what is configured (or to
+"public" if not configured).  It can be overridden for specific files:
+
+    $c->serve_static_file( $file_path, "private" );
 
 =head1 INTERNAL EXTENDED METHODS
 
